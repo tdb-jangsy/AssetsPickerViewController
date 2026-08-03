@@ -252,11 +252,17 @@ extension AssetsManager {
     
     @discardableResult
     open func image(at index: Int, size: CGSize, isNeedDegraded: Bool = true, completion: @escaping ((UIImage?, Bool) -> Void)) -> PHImageRequestID {
+        // A cell can request an image while the photo library change is shrinking
+        // fetchResult — never force-unwrap or index past the current result.
+        guard let fetchResult = fetchResult, index < fetchResult.count else {
+            completion(nil, false)
+            return PHInvalidImageRequestID
+        }
         let options = PHImageRequestOptions()
         options.isNetworkAccessAllowed = true
         options.resizeMode = .exact
         return imageManager.requestImage(
-            for: fetchResult!.object(at: index),
+            for: fetchResult.object(at: index),
             targetSize: size,
             contentMode: .aspectFill,
             options: options,

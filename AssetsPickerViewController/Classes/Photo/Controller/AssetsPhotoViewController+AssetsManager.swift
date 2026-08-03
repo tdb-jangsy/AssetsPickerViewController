@@ -63,10 +63,17 @@ extension AssetsPhotoViewController: AssetsManagerDelegate {
     
     public func assetsManager(manager: AssetsManager, insertedAssets assets: [PHAsset], at indexPaths: [IndexPath]) {
         logi("insertedAssets at: \(indexPaths)")
-        collectionView.insertItems(at: indexPaths)
+        // A single PHChange can carry removals and insertions, but they are notified as
+        // separate batch updates while fetchResult already holds the final state, so the
+        // count arithmetic can never reconcile. Fall back to reloadData in that case.
+        if canApplyIncrementalUpdate(delta: indexPaths.count) {
+            collectionView.insertItems(at: indexPaths)
+        } else {
+            collectionView.reloadData()
+        }
         updateFooter()
     }
-    
+
     public func assetsManager(manager: AssetsManager, removedAssets assets: [PHAsset], at indexPaths: [IndexPath]) {
         logi("removedAssets at: \(indexPaths)")
         for removedAsset in assets {
@@ -75,10 +82,24 @@ extension AssetsPhotoViewController: AssetsManagerDelegate {
                 selectedMap.removeValue(forKey: removedAsset.localIdentifier)
             }
         }
-        collectionView.deleteItems(at: indexPaths)
+        if canApplyIncrementalUpdate(delta: -indexPaths.count) {
+            collectionView.deleteItems(at: indexPaths)
+        } else {
+            collectionView.reloadData()
+        }
         updateSelectionCount()
         updateNavigationStatus()
         updateFooter()
+    }
+
+    /// Returns true only when applying `delta` items on top of what the collection view
+    /// currently shows lands exactly on the data source count, i.e. the incremental
+    /// update cannot throw NSInternalInconsistencyException.
+    private func canApplyIncrementalUpdate(delta: Int) -> Bool {
+        guard collectionView.numberOfSections > 0 else { return false }
+        let viewCount = collectionView.numberOfItems(inSection: 0)
+        let dataSourceCount = AssetsManager.shared.fetchResult?.count ?? 0
+        return viewCount + delta == dataSourceCount
     }
     
     public func assetsManager(manager: AssetsManager, updatedAssets assets: [PHAsset], at indexPaths: [IndexPath]) {
@@ -89,8 +110,10 @@ extension AssetsPhotoViewController: AssetsManagerDelegate {
         selectNewlyAddedAssetIfNeeded { [weak self] (newlyaddedIndexPath) in
             if let indexPathToReload = indexPathsToReload.first, indexPathsToReload.count == 1, newlyaddedIndexPath == indexPathToReload {
                 logd("Ignore newly added asset.")
-            } else {
+            } else if self?.canApplyIncrementalUpdate(delta: 0) == true {
                 self?.collectionView.reloadItems(at: indexPathsToReload)
+            } else {
+                self?.collectionView.reloadData()
             }
             self?.updateNavigationStatus()
             self?.updateFooter()
