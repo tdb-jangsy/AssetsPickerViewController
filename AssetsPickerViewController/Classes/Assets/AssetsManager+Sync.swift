@@ -6,6 +6,7 @@
 //
 //
 
+import Foundation
 import Photos
 
 // MARK: - PHPhotoLibraryChangeObserver & Sync
@@ -64,7 +65,11 @@ extension AssetsManager: PHPhotoLibraryChangeObserver {
         
         // notify changes of assets
         for (section, albums) in fetchedAlbumsArray.enumerated() {
-            
+
+            // section count of updatedIndexSets follows albumsFetchArray, which can
+            // diverge from fetchedAlbumsArray while changes are being applied.
+            guard section < updatedIndexSets.count else { break }
+
             // remove unqualified albums
             var updatedIndexSet = updatedIndexSets[section]
             
@@ -194,17 +199,25 @@ extension AssetsManager: PHPhotoLibraryChangeObserver {
     }
 
     public func photoLibraryDidChange(_ changeInstance: PHChange) {
-        guard notifyIfAuthorizationStatusChanged() else {
-            logw("Does not have access to photo library.")
-            return
+        // PhotoKit invokes this on an arbitrary background serial queue, while every
+        // other access to the manager's shared state (albumsFetchArray, fetchedAlbumsArray,
+        // sortedAlbumsArray, fetchMap) happens on the main thread. Hop to main so all
+        // state access is serialized — otherwise concurrent mutation crashes with
+        // out-of-bounds traps in synchronizeAlbums/synchronizeAssets.
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            guard self.notifyIfAuthorizationStatusChanged() else {
+                logw("Does not have access to photo library.")
+                return
+            }
+            let fetchMapBeforeChanges = self.fetchMap
+            let updatedAlbumIndexSets = self.synchronizeAlbums(changeInstance: changeInstance)
+            self.synchronizeAssets(
+                updatedAlbumIndexSets: updatedAlbumIndexSets,
+                fetchMapBeforeChanges: fetchMapBeforeChanges,
+                changeInstance: changeInstance
+            )
         }
-        let fetchMapBeforeChanges = fetchMap
-        let updatedAlbumIndexSets = synchronizeAlbums(changeInstance: changeInstance)
-        synchronizeAssets(
-            updatedAlbumIndexSets: updatedAlbumIndexSets,
-            fetchMapBeforeChanges: fetchMapBeforeChanges,
-            changeInstance: changeInstance
-        )
     }
     
     public func removedIndexPaths(from newAlbums: [PHAssetCollection], oldAlbums: [PHAssetCollection], section: Int) -> (indexPaths: [IndexPath], albums: [PHAssetCollection]) {
