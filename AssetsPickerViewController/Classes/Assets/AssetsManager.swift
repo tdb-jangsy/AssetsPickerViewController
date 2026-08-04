@@ -119,7 +119,14 @@ extension AssetsManager {
     }
     
     open func notifySubscribers(_ action: @escaping ((AssetsManagerDelegate) -> Void), condition: Bool = true) {
-        if condition {
+        guard condition else { return }
+        // photoLibraryDidChange is now serialized onto the main queue, so this can be
+        // called from the main thread — dispatching main.sync from main deadlocks.
+        if Thread.isMainThread {
+            for subscriber in subscribers {
+                action(subscriber)
+            }
+        } else {
             DispatchQueue.main.sync {
                 for subscriber in self.subscribers {
                     action(subscriber)
