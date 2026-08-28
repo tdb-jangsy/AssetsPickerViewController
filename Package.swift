@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "AssetsPickerViewController",
     defaultLocalization: "en",
-    platforms: [.iOS(.v10)],
+    platforms: [.iOS(.v14)],
     products: [
         .library(
             name: "AssetsPickerViewController",
@@ -12,7 +12,7 @@ let package = Package(
         )
     ],
     dependencies: [
-        .package(url: "https://github.com/SnapKit/SnapKit", from: "5.0.1")
+        .package(url: "https://github.com/SnapKit/SnapKit", "5.0.1"..<"7.0.0")
     ],
     targets: [
         .target(
