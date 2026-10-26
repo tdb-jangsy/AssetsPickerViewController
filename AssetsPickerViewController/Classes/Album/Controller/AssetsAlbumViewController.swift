@@ -39,7 +39,7 @@ open class AssetsAlbumViewController: UIViewController {
     
     lazy var collectionView: UICollectionView = {
         
-        let isPortrait = UIApplication.shared.statusBarOrientation.isPortrait
+        let isPortrait = UIScreen.main.isPortrait
         
         let layout = AssetsAlbumLayout()
         self.updateLayout(layout: layout, isPortrait: isPortrait)

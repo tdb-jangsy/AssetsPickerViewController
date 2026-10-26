@@ -75,7 +75,7 @@ open class AssetsPhotoViewController: UIViewController {
     lazy var collectionView: UICollectionView = {
         
         let layout = AssetsPhotoLayout(pickerConfig: self.pickerConfig)
-        self.updateLayout(layout: layout, isPortrait: UIApplication.shared.statusBarOrientation.isPortrait)
+        self.updateLayout(layout: layout, isPortrait: UIScreen.main.isPortrait)
         layout.scrollDirection = .vertical
         
         let view = UICollectionView(frame: .zero, collectionViewLayout: layout)

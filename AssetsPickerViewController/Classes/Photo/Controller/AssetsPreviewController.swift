@@ -25,7 +25,7 @@ open class AssetsPreviewController: UIViewController {
                 logw("Received empty asset. Setting preview with nil content.")
                 return
             }
-            updatePreferredContentSize(forAsset: asset, isPortrait: UIApplication.shared.statusBarOrientation.isPortrait)
+            updatePreferredContentSize(forAsset: asset, isPortrait: UIScreen.main.isPortrait)
             if asset.mediaType == .image {
                 if #available(iOS 9.1, *) {
                     imageView.isHidden = true

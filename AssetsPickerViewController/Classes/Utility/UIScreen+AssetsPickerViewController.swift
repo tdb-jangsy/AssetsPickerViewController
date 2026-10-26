@@ -22,6 +22,12 @@ extension UIScreen {
         }
     }
     
+    /// iOS 27부터 statusBarOrientation이 .unknown을 반환하므로 화면 bounds로 방향을 판단한다.
+    var isPortrait: Bool {
+        let size = UIScreen.main.bounds.size
+        return size.height >= size.width
+    }
+    
     var portraitSize: CGSize {
         let size = UIScreen.main.bounds.size
         return CGSize(width: min(size.width, size.height), height: max(size.width, size.height))
