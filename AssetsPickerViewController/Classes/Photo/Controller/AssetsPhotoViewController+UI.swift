@@ -34,14 +34,27 @@ extension AssetsPhotoViewController {
         logi("isHidden: \(noPermissionView.isHidden)")
     }
     
-    func updateLayout(layout: UICollectionViewLayout, isPortrait: Bool? = nil) {
+    /// - Parameter viewSize: 칸을 나눌 컬렉션뷰 크기. 없으면 화면 크기로 추정한다(컬렉션뷰가 배치되기 전).
+    func updateLayout(layout: UICollectionViewLayout, isPortrait: Bool? = nil, viewSize: CGSize? = nil) {
         guard let flowLayout = layout as? UICollectionViewFlowLayout else { return }
         if let isPortrait = isPortrait {
             self.isPortrait = isPortrait
         }
-        flowLayout.itemSize = self.isPortrait ? pickerConfig.assetPortraitCellSize(forViewSize: UIScreen.main.portraitContentSize) : pickerConfig.assetLandscapeCellSize(forViewSize: UIScreen.main.landscapeContentSize)
+        flowLayout.itemSize = self.isPortrait ? pickerConfig.assetPortraitCellSize(forViewSize: viewSize ?? UIScreen.main.portraitContentSize) : pickerConfig.assetLandscapeCellSize(forViewSize: viewSize ?? UIScreen.main.landscapeContentSize)
         flowLayout.minimumLineSpacing = self.isPortrait ? pickerConfig.assetPortraitLineSpace : pickerConfig.assetLandscapeLineSpace
         flowLayout.minimumInteritemSpacing = self.isPortrait ? pickerConfig.assetPortraitInteritemSpace : pickerConfig.assetLandscapeInteritemSpace
+    }
+
+    /// 칸 크기를 실제 컬렉션뷰 크기에 맞춘다.
+    /// 화면 크기로 잡은 값은 좌우 safe area(iPhone Duo 세로 바 등)나 시트 폭만큼 컬렉션뷰와 어긋나 열이 줄고 간격이 벌어진다.
+    func updateLayoutToCollectionViewSize() {
+        let size = collectionView.bounds.size
+        guard size.width > 0, let flowLayout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout else { return }
+        let oldItemSize = flowLayout.itemSize
+        updateLayout(layout: flowLayout, isPortrait: size.height >= size.width, viewSize: size)
+        if flowLayout.itemSize != oldItemSize {
+            flowLayout.invalidateLayout()
+        }
     }
     
     func selectCell(at indexPath: IndexPath) {

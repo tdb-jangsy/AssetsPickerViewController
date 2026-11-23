@@ -179,6 +179,8 @@ open class AssetsPhotoViewController: UIViewController {
     
     override open func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // 회전·safe area 변경 때 화면 크기로 다시 잡힌 칸 크기도 여기서 컬렉션뷰 크기로 바로잡는다
+        updateLayoutToCollectionViewSize()
         if !didSetInitialPosition {
             if pickerConfig.assetsIsScrollToBottom {
                 guard let fetchResult = AssetsManager.shared.fetchResult else { return }
