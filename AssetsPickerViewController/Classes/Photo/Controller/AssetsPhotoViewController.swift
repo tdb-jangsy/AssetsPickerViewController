@@ -235,6 +235,11 @@ open class AssetsPhotoViewController: UIViewController {
             }
         }
         updateLayout(layout: collectionView.collectionViewLayout, isPortrait: isPortrait)
+        // 크기가 그대로인 회전(시트, 가로↔반대 가로)은 레이아웃 패스가 없어 viewDidLayoutSubviews 보정이 돌지 않는다
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.view.layoutIfNeeded()
+            self?.updateLayoutToCollectionViewSize()
+        })
     }
     
     override open func viewWillAppear(_ animated: Bool) {
