@@ -30,6 +30,14 @@ typealias AssetsFetchEntry = (albums: [PHFetchResult<PHAsset>], fetchMap:  [Stri
 typealias AssetsAlbumEntry = (fetchedAlbums: [PHAssetCollection], sortedAlbums: [PHAssetCollection], fetchResult: PHFetchResult<PHAssetCollection>)
 typealias AssetsAlbumArrayEntry = (fetchedAlbumsArray: [[PHAssetCollection]], sortedAlbumsArray: [[PHAssetCollection]], albumsFetchArray: [PHFetchResult<PHAssetCollection>])
 
+/// 백그라운드 조회 중 모으는 값. 매니저의 공유 상태에는 메인에서만 반영한다.
+struct AssetsFetchState {
+    var defaultAlbum: PHAssetCollection?
+    var cameraRollAlbum: PHAssetCollection?
+    var fetchMap = [String: PHFetchResult<PHAsset>]()
+    var albumMap = [String: PHAssetCollection]()
+}
+
 // MARK: - AssetsManager
 open class AssetsManager: NSObject {
     
@@ -569,92 +577,95 @@ extension AssetsManager {
             albumMap.removeAll()
         }
         
+        // photoLibraryDidChange(메인)가 같은 상태를 읽고 바꾸므로, 백그라운드에서는 지역 값에만 모으고 반영은 메인에서 한다
+        let needsFetch = !isFetchedAlbums
+        let initialState = AssetsFetchState(defaultAlbum: defaultAlbum, cameraRollAlbum: cameraRollAlbum)
+
         resourceLoadingQueue.async { [weak self] in
             guard let `self` = self else { return }
-            if !self.isFetchedAlbums {
-                
-                var types: [PHAssetCollectionType] = [ .smartAlbum, .album ]
-                
-                let smartAlbumEntry = self.fetchDefaultAlbums(forAlbumType: .smartAlbum)
-                self.fetchedAlbumsArray.append(smartAlbumEntry.fetchedAlbums)
-                self.sortedAlbumsArray.append(smartAlbumEntry.sortedAlbums)
-                self.albumsFetchArray.append(smartAlbumEntry.fetchResult)
-                
-                let albumEntry = self.fetchDefaultAlbums(forAlbumType: .album)
-                self.fetchedAlbumsArray.append(albumEntry.fetchedAlbums)
-                self.sortedAlbumsArray.append(albumEntry.sortedAlbums)
-                self.albumsFetchArray.append(albumEntry.fetchResult)
-                
-                if self.pickerConfig.albumIsShowMomentAlbums {
-                    types.append(.moment)
-                    
-                    let momentEntry = self.fetchDefaultAlbums(forAlbumType: .moment)
-                    self.fetchedAlbumsArray.append(momentEntry.fetchedAlbums)
-                    self.sortedAlbumsArray.append(momentEntry.sortedAlbums)
-                    self.albumsFetchArray.append(momentEntry.fetchResult)
-                }
-                self.subscribers.forEach { [weak self] (delegate) in
-                    guard let `self` = self else { return }
-                    DispatchQueue.main.async {
-                        delegate.assetsManagerFetched(manager: self)
-                    }
-                }
-                
-                self.fetchAllAlbums(types: types) { (result) in
-                    self.fetchedAlbumsArray = result.fetchedAlbumsArray
-                    self.sortedAlbumsArray = result.sortedAlbumsArray
-                    self.albumsFetchArray = result.albumsFetchArray
-
-                    self.subscribers.forEach { [weak self] (delegate) in
-                        guard let `self` = self else { return }
-                        DispatchQueue.main.async {
-                            delegate.assetsManagerFetched(manager: self)
-                        }
-                    }
-                    self.isFetchedAlbums = true
-                }
+            var types: [PHAssetCollectionType] = [ .smartAlbum, .album ]
+            if self.pickerConfig.albumIsShowMomentAlbums {
+                types.append(.moment)
             }
-            // notify
+
+            var fetchingState = initialState
+            let entries = needsFetch ? types.map { self.fetchDefaultAlbums(forAlbumType: $0, state: &fetchingState) } : []
+            let state = fetchingState
+
             DispatchQueue.main.async {
+                if needsFetch {
+                    self.defaultAlbum = state.defaultAlbum
+                    self.cameraRollAlbum = state.cameraRollAlbum
+                    self.fetchMap.merge(state.fetchMap) { _, new in new }
+                    self.albumMap.merge(state.albumMap) { _, new in new }
+                    // 덧붙이지 않고 바꿔 넣어, 조회가 겹쳐도 섹션이 늘어나지 않게 한다
+                    self.fetchedAlbumsArray = entries.map { $0.fetchedAlbums }
+                    self.sortedAlbumsArray = entries.map { $0.sortedAlbums }
+                    self.albumsFetchArray = entries.map { $0.fetchResult }
+                    self.subscribers.forEach { $0.assetsManagerFetched(manager: self) }
+
+                    self.fetchAllAlbums(types: types) { (result) in
+                        self.fetchedAlbumsArray = result.fetchedAlbumsArray
+                        self.sortedAlbumsArray = result.sortedAlbumsArray
+                        self.albumsFetchArray = result.albumsFetchArray
+
+                        self.subscribers.forEach { $0.assetsManagerFetched(manager: self) }
+                        self.isFetchedAlbums = true
+                    }
+                }
                 completion(self.sortedAlbumsArray)
             }
         }
     }
-    
+
     func fetchAllAlbums(types: [PHAssetCollectionType], complection: @escaping (AssetsAlbumArrayEntry) -> Void ) {
-        
+
         let queue = DispatchQueue.global(qos: .userInitiated)
-        
-        var fetchedAlbumsArray: [[PHAssetCollection]] = []
-        var sortedAlbumsArray: [[PHAssetCollection]] = []
-        var albumsFetchArray: [PHFetchResult<PHAssetCollection>] = []
-        
         let group = DispatchGroup()
-        
-        var fetchMap = [String: PHFetchResult<PHAsset>]()
-        var albumMap = [String: PHAssetCollection]()
-        
+
+        // fetchAlbumsAsync의 완료는 직렬 큐(albumLoadingQueue)에서 오므로 여기에 쓰는 것은 겹치지 않는다
+        var results = [PHAssetCollectionType: (album: AssetsAlbumEntry, fetch: AssetsFetchEntry, state: AssetsFetchState)]()
+
         for type in types {
             queue.async(group: group) {
                 group.enter()
-                self.fetchAlbumsAsync(forAlbumType: type) { (albumsArrayEntry, fetchedEntry) in
-                    fetchedAlbumsArray.append(albumsArrayEntry.fetchedAlbums)
-                    sortedAlbumsArray.append(albumsArrayEntry.sortedAlbums)
-                    albumsFetchArray.append(albumsArrayEntry.fetchResult)
-                    
-                    fetchMap = fetchMap.merging(fetchedEntry.fetchMap) { (first, second) -> PHFetchResult<PHAsset> in return first }
-                    albumMap = albumMap.merging(fetchedEntry.albumMap) { (first, second) -> PHAssetCollection in return first }
-                    
+                self.fetchAlbumsAsync(forAlbumType: type) { (albumsArrayEntry, fetchedEntry, state) in
+                    results[type] = (albumsArrayEntry, fetchedEntry, state)
                     group.leave()
                 }
             }
         }
-        
+
         group.notify(queue: .main) {
+            // 섹션 번호가 타입(albumSection)과 맞아야 하므로 끝난 순서가 아니라 요청한 타입 순서로 모은다
+            let orderedTypes = types.filter { results[$0] != nil }
+            let ordered = orderedTypes.compactMap { results[$0] }
+
+            var state = AssetsFetchState(defaultAlbum: self.defaultAlbum, cameraRollAlbum: self.cameraRollAlbum)
+            for result in ordered {
+                if let defaultAlbum = result.state.defaultAlbum {
+                    state.defaultAlbum = defaultAlbum
+                }
+                if let cameraRollAlbum = result.state.cameraRollAlbum {
+                    state.cameraRollAlbum = cameraRollAlbum
+                }
+            }
+            for (type, result) in zip(orderedTypes, ordered) {
+                self.resolveDefaultAlbum(in: &state, sortedAlbums: result.album.sortedAlbums, type: type)
+            }
+            self.defaultAlbum = state.defaultAlbum
+            self.cameraRollAlbum = state.cameraRollAlbum
+
+            var fetchMap = [String: PHFetchResult<PHAsset>]()
+            var albumMap = [String: PHAssetCollection]()
+            for result in ordered {
+                fetchMap.merge(result.fetch.fetchMap) { first, _ in first }
+                albumMap.merge(result.fetch.albumMap) { first, _ in first }
+            }
             self.fetchMap = fetchMap
             self.albumMap = albumMap
-            let result = (fetchedAlbumsArray, sortedAlbumsArray, albumsFetchArray)
-            complection(result)
+
+            complection((ordered.map { $0.album.fetchedAlbums }, ordered.map { $0.album.sortedAlbums }, ordered.map { $0.album.fetchResult }))
         }
     }
     
@@ -675,63 +686,56 @@ extension AssetsManager {
         
     }
     
-    func fetchDefaultAlbums(forAlbumType type: PHAssetCollectionType) -> (fetchedAlbums: [PHAssetCollection], sortedAlbums: [PHAssetCollection], fetchResult: PHFetchResult<PHAssetCollection>) {
-        
+    /// 기본 앨범과 카메라 롤만 조회한다. 백그라운드에서 불리므로 매니저 상태 대신 `state`에만 쓴다.
+    func fetchDefaultAlbums(forAlbumType type: PHAssetCollectionType, state: inout AssetsFetchState) -> AssetsAlbumEntry {
+
         let fetchOption = pickerConfig.albumFetchOptions?[type]
         let albumFetchResult = PHAssetCollection.fetchAssetCollections(with: type, subtype: .any, options: fetchOption)
         var fetchedAlbums = [PHAssetCollection]()
-        
+
         let indexSet = IndexSet(integersIn: 0..<albumFetchResult.count)
         let albums = albumFetchResult.objects(at: indexSet)
-        
+
         for album in albums {
-            
+
             // set default album
             if album.assetCollectionSubtype == self.pickerConfig.albumDefaultType {
-                self.defaultAlbum = album
-                
-                // fetch assets
-                self.fetchAlbum(album: album)
-                
+                state.defaultAlbum = album
+                fetchAlbum(album: album, into: &state)
                 fetchedAlbums.append(album)
             }
             // save alternative album
             if album.assetCollectionSubtype == .smartAlbumUserLibrary {
-                self.cameraRollAlbum = album
-                
-                // fetch assets
-                self.fetchAlbum(album: album)
-                
+                state.cameraRollAlbum = album
+                fetchAlbum(album: album, into: &state)
                 fetchedAlbums.append(album)
             }
         }
-        
-        // get sorted albums
-        let sortedAlbums = self.sortedAlbums(fromAlbums: fetchedAlbums)
-        
-        // set default album
-        if let defaultAlbum = self.defaultAlbum {
-            logi("Default album is \"\(defaultAlbum.localizedTitle ?? "")\"")
-        } else {
-            if let defaultAlbum = self.defaultAlbum {
-                logi("Set default album \"\(defaultAlbum.localizedTitle ?? "")\"")
-            } else {
-                if let cameraRollAlbum = self.cameraRollAlbum {
-                    self.defaultAlbum = cameraRollAlbum
-                    logw("Set default album with fallback default album \"\(cameraRollAlbum.localizedTitle ?? "")\"")
-                } else {
-                    if let firstAlbum = sortedAlbums.first, type == .smartAlbum {
-                        self.defaultAlbum = firstAlbum
-                        loge("Set default album with first item \"\(firstAlbum.localizedTitle ?? "")\"")
-                    } else {
-                        logc("Is this case could happen? Please raise an issue if you've met this message.")
-                    }
-                }
-            }
-        }
-        
-        // append album fetch result
+
+        let sortedAlbums = self.sortedAlbums(fromAlbums: fetchedAlbums, filterBy: state.fetchMap)
+        resolveDefaultAlbum(in: &state, sortedAlbums: sortedAlbums, type: type)
+
         return (fetchedAlbums, sortedAlbums, albumFetchResult)
+    }
+
+    private func fetchAlbum(album: PHAssetCollection, into state: inout AssetsFetchState) {
+        state.fetchMap[album.localIdentifier] = PHAsset.fetchAssets(in: album, options: pickerConfig.assetFetchOptions?[album.assetCollectionType])
+        state.albumMap[album.localIdentifier] = album
+    }
+
+    /// 기본 앨범을 찾지 못했으면 카메라 롤, 그것도 없으면 첫 스마트 앨범으로 정한다.
+    func resolveDefaultAlbum(in state: inout AssetsFetchState, sortedAlbums: [PHAssetCollection], type: PHAssetCollectionType) {
+        if let defaultAlbum = state.defaultAlbum {
+            logi("Default album is \"\(defaultAlbum.localizedTitle ?? "")\"")
+        } else if let cameraRollAlbum = state.cameraRollAlbum {
+            state.defaultAlbum = cameraRollAlbum
+            logw("Set default album with fallback default album \"\(cameraRollAlbum.localizedTitle ?? "")\"")
+        } else if let firstAlbum = sortedAlbums.first, type == .smartAlbum {
+            state.defaultAlbum = firstAlbum
+            loge("Set default album with first item \"\(firstAlbum.localizedTitle ?? "")\"")
+        } else {
+            logc("Is this case could happen? Please raise an issue if you've met this message.")
+        }
     }
     
     func fetchAlbums(forAlbumType type: PHAssetCollectionType) -> (fetchedAlbums: [PHAssetCollection], sortedAlbums: [PHAssetCollection], fetchResult: PHFetchResult<PHAssetCollection>) {
@@ -787,59 +791,34 @@ extension AssetsManager {
         return (fetchedAlbums, sortedAlbums, albumFetchResult)
     }
     
-    func fetchAlbumsAsync(forAlbumType type: PHAssetCollectionType, complection: @escaping (AssetsAlbumEntry, AssetsFetchEntry) -> Void) {
-        
+    /// 한 타입의 앨범 전체를 조회한다. 백그라운드에서 불리므로 찾은 기본 앨범·카메라 롤은 매니저에 쓰지 않고 돌려준다.
+    func fetchAlbumsAsync(forAlbumType type: PHAssetCollectionType, complection: @escaping (AssetsAlbumEntry, AssetsFetchEntry, AssetsFetchState) -> Void) {
+
         let fetchOption = pickerConfig.albumFetchOptions?[type]
         let albumFetchResult = PHAssetCollection.fetchAssetCollections(with: type, subtype: .any, options: fetchOption)
         var fetchedAlbums = [PHAssetCollection]()
-        
+        var state = AssetsFetchState()
+
         let indexSet = IndexSet(integersIn: 0..<albumFetchResult.count)
         let albums = albumFetchResult.objects(at: indexSet)
-        
+
         for album in albums {
-            
+
             // set default album
             if album.assetCollectionSubtype == self.pickerConfig.albumDefaultType {
-                self.defaultAlbum = album
+                state.defaultAlbum = album
             }
             // save alternative album
             if album.assetCollectionSubtype == .smartAlbumUserLibrary {
-                self.cameraRollAlbum = album
+                state.cameraRollAlbum = album
             }
-            
+
             fetchedAlbums.append(album)
         }
-        
-        self.fetchAlbumAsync(albums: fetchedAlbums) { entry in
-            
-            // get sorted albums
+
+        self.fetchAlbumAsync(albums: fetchedAlbums) { [state] entry in
             let sortedAlbums = self.sortedAlbums(fromAlbums: fetchedAlbums, filterBy: entry.fetchMap)
-            
-            // set default album
-            if let defaultAlbum = self.defaultAlbum {
-                logi("Default album is \"\(defaultAlbum.localizedTitle ?? "")\"")
-            } else {
-                if let defaultAlbum = self.defaultAlbum {
-                    logi("Set default album \"\(defaultAlbum.localizedTitle ?? "")\"")
-                } else {
-                    if let cameraRollAlbum = self.cameraRollAlbum {
-                        self.defaultAlbum = cameraRollAlbum
-                        logw("Set default album with fallback default album \"\(cameraRollAlbum.localizedTitle ?? "")\"")
-                    } else {
-                        if let firstAlbum = sortedAlbums.first, type == .smartAlbum {
-                            self.defaultAlbum = firstAlbum
-                            loge("Set default album with first item \"\(firstAlbum.localizedTitle ?? "")\"")
-                        } else {
-                            logc("Is this case could happen? Please raise an issue if you've met this message.")
-                        }
-                    }
-                }
-            }
-            
-            let result = (fetchedAlbums, sortedAlbums, albumFetchResult)
-            
-            // append album fetch result
-            complection(result, entry)
+            complection((fetchedAlbums, sortedAlbums, albumFetchResult), entry, state)
         }
     }
     

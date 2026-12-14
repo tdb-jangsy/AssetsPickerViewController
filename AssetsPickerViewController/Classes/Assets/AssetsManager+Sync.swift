@@ -210,6 +210,9 @@ extension AssetsManager: PHPhotoLibraryChangeObserver {
                 logw("Does not have access to photo library.")
                 return
             }
+            // 조회가 끝나기 전엔 albumsFetchArray(전체)와 fetchedAlbumsArray(기본 앨범만)의 인덱스가 맞지 않는다.
+            // 끝나면 최신 보관함을 다시 읽은 결과로 바뀌므로 그 사이 변경은 건너뛴다
+            guard self.isFetchedAlbums else { return }
             let fetchMapBeforeChanges = self.fetchMap
             let updatedAlbumIndexSets = self.synchronizeAlbums(changeInstance: changeInstance)
             self.synchronizeAssets(
